@@ -56,7 +56,7 @@ description = "split up"
 [[keys.command]]
 key = "prefix+="
 type = "shell"
-command = 'pwsh -NoProfile -NoLogo -File "%APPDATA%\herdr\equalize-layout.ps1"'
+command = '"%APPDATA%\herdr\equalize-layout.exe" --pane %HERDR_ACTIVE_PANE_ID%'
 description = "equalize panes"
 
 [ui]

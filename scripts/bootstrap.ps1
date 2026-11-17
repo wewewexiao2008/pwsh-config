@@ -628,7 +628,7 @@ $claudeSettingsSource = Join-Path $RepoRoot 'claude\settings.json'
 $claudeStatuslineSource = Join-Path $RepoRoot 'claude\statusline-command.sh'
 $omnirouteEnvExample = Join-Path $RepoRoot 'omniroute\.env.example'
 $herdrSource = Join-Path $RepoRoot 'herdr\config.toml'
-$herdrEqualizeSource = Join-Path $RepoRoot 'herdr\equalize-layout.ps1'
+$herdrEqualizeSource = Join-Path $RepoRoot 'herdr\equalize-layout.c'
 $ompAgentSource = Join-Path $RepoRoot 'omp\agent'
 
 $profileTarget5 = Join-Path $HOME 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
@@ -665,7 +665,22 @@ New-ZellijConfigLink -LinkPath $zellijTarget -TargetPath $zellijSource
 New-ConfigFileLink -LinkPath $claudeSettingsTarget -TargetPath $claudeSettingsSource
 New-ConfigFileLink -LinkPath $claudeStatuslineTarget -TargetPath $claudeStatuslineSource
 New-ConfigFileLink -LinkPath $herdrTarget -TargetPath $herdrSource
-New-ConfigFileLink -LinkPath (Join-Path $env:APPDATA 'herdr\equalize-layout.ps1') -TargetPath $herdrEqualizeSource
+$herdrEqualizeExe = Join-Path $env:APPDATA 'herdr\equalize-layout.exe'
+$herdrLegacyEqualize = Join-Path $env:APPDATA 'herdr\equalize-layout.ps1'
+if (Test-Path -LiteralPath $herdrLegacyEqualize) {
+    Remove-Item -LiteralPath $herdrLegacyEqualize -Force
+}
+$gccCmd = Get-Command gcc -ErrorAction SilentlyContinue
+$gccExe = if ($gccCmd) { $gccCmd.Source } else { Join-Path $HOME 'scoop\apps\mingw\current\bin\gcc.exe' }
+if (Test-Path -LiteralPath $gccExe) {
+    & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static $herdrEqualizeSource -o $herdrEqualizeExe
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to compile $herdrEqualizeSource"
+    }
+    Write-Host "Compiled $herdrEqualizeExe" -ForegroundColor DarkGray
+} else {
+    Write-Warning "gcc not found; skipping $herdrEqualizeExe build."
+}
 Backup-LegacyOmpExtension -AgentDir $ompAgentDir
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'config.yml') -TargetPath (Join-Path $ompAgentSource 'config.yml')
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'models.yml') -TargetPath (Join-Path $ompAgentSource 'models.yml')

@@ -4,7 +4,7 @@ Personal PowerShell-centered terminal configuration for Windows.
 ## Structure
 - `powershell/Microsoft.PowerShell_profile.ps1` - PowerShell profile
 - `wezterm/` - WezTerm configuration (`wezterm.lua` + `config/` + `events/`)
-- `herdr/config.toml` and `herdr/equalize-layout.ps1` - Windows herdr keys/theme and pane-equalize helper (live paths are under `%AppData%/herdr`)
+- `herdr/config.toml` and `herdr/equalize-layout.c` - Windows herdr keys/theme and native pane-equalize helper (deployed to `%AppData%/herdr`)
 - `omp/agent/` - OMP `config.yml`, `models.yml`, Codez key helper, and the Terra Fast hook
 - `claude/` - Claude Code global settings (non-secret) + statusline script
 - `omniroute/` - OmniRoute deploy notes + provider manifest (no API keys)
@@ -34,7 +34,7 @@ The bootstrap script installs `aria2` and enables Scoop multi-connection downloa
 - `~/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1`
 - `~/Documents/PowerShell/Microsoft.PowerShell_profile.ps1` (PowerShell 7)
 - `~/.config/wezterm` → `wezterm/` (modular config; removes legacy `~/.wezterm.lua` if it pointed at this repo)
-- `%AppData%/herdr/config.toml` → `herdr/config.toml` and `%AppData%/herdr/equalize-layout.ps1` → `herdr/equalize-layout.ps1` (session/log/sock stay unmanaged). File symlinks need Developer Mode or admin; otherwise bootstrap copies the files.
+- `%AppData%/herdr/config.toml` → `herdr/config.toml`, and compiles `herdr/equalize-layout.c` to `%AppData%/herdr/equalize-layout.exe` via `gcc` (session/log/sock stay unmanaged). File symlinks need Developer Mode or admin; otherwise bootstrap copies the file.
 - `~/.omp/agent/{config.yml,models.yml,read-cc-switch-codex-key.py}` and `hooks/pre/terra-fast.ts` (sessions, DBs, and herdr-owned plugin files stay unmanaged). Same symlink-or-copy rule.
 - `~/.claude/settings.json` → `claude/settings.json`
 - `~/.claude/statusline-command.sh` → `claude/statusline-command.sh`
@@ -360,7 +360,7 @@ authenticated providers use their existing OMP credentials.
     <tr>
       <td>herdr</td>
       <td><code>Ctrl+s</code> then <code>=</code></td>
-      <td>Evenly divide the panes in the current tab (horizontal and vertical splits, by pane count)</td>
+      <td>Re-tile and evenly divide the current tab's panes into an adaptive grid (landscape vs. portrait; preserves running processes)</td>
     </tr>
     <tr>
       <td>herdr</td>
