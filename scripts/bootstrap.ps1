@@ -628,6 +628,7 @@ $claudeSettingsSource = Join-Path $RepoRoot 'claude\settings.json'
 $claudeStatuslineSource = Join-Path $RepoRoot 'claude\statusline-command.sh'
 $omnirouteEnvExample = Join-Path $RepoRoot 'omniroute\.env.example'
 $herdrSource = Join-Path $RepoRoot 'herdr\config.toml'
+$herdrEqualizeSource = Join-Path $RepoRoot 'herdr\equalize-layout.ps1'
 $ompAgentSource = Join-Path $RepoRoot 'omp\agent'
 
 $profileTarget5 = Join-Path $HOME 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
@@ -664,6 +665,7 @@ New-ZellijConfigLink -LinkPath $zellijTarget -TargetPath $zellijSource
 New-ConfigFileLink -LinkPath $claudeSettingsTarget -TargetPath $claudeSettingsSource
 New-ConfigFileLink -LinkPath $claudeStatuslineTarget -TargetPath $claudeStatuslineSource
 New-ConfigFileLink -LinkPath $herdrTarget -TargetPath $herdrSource
+New-ConfigFileLink -LinkPath (Join-Path $env:APPDATA 'herdr\equalize-layout.ps1') -TargetPath $herdrEqualizeSource
 Backup-LegacyOmpExtension -AgentDir $ompAgentDir
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'config.yml') -TargetPath (Join-Path $ompAgentSource 'config.yml')
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'models.yml') -TargetPath (Join-Path $ompAgentSource 'models.yml')

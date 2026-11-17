@@ -53,6 +53,12 @@ type = "shell"
 command = '""%HERDR_BIN_PATH%" pane split --pane %HERDR_ACTIVE_PANE_ID% --direction down --focus && "%HERDR_BIN_PATH%" pane swap --pane %HERDR_ACTIVE_PANE_ID% --direction down"'
 description = "split up"
 
+[[keys.command]]
+key = "prefix+="
+type = "shell"
+command = 'pwsh -NoProfile -NoLogo -File "%APPDATA%\herdr\equalize-layout.ps1"'
+description = "equalize panes"
+
 [ui]
 status_indicators = "symbols"
 show_agent_labels_on_pane_borders = true
