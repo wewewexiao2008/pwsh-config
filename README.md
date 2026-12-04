@@ -29,7 +29,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\bootstrap.ps1
 ```
 
-The bootstrap script installs `aria2` and enables Scoop multi-connection downloads, updates Scoop buckets, installs the required packages (including PowerShell 7 via `pwsh`, `zellij` from Scoop main, and `wezterm-nightly` from the Scoop `versions` bucket) and the PSFzf module for both PowerShell editions, then links:
+The bootstrap script installs `aria2` and enables Scoop multi-connection downloads, updates Scoop buckets, installs the required packages (including PowerShell 7 via `pwsh`, `zellij` from Scoop main, and `wezterm-nightly` from the Scoop `versions` bucket), then links:
 
 - `~/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1`
 - `~/Documents/PowerShell/Microsoft.PowerShell_profile.ps1` (PowerShell 7)
@@ -46,7 +46,7 @@ The bootstrap script installs `aria2` and enables Scoop multi-connection downloa
 
 back to this repository.
 
-Tab completion loads PSFzf on first use. If PSFzf or `fzf` is unavailable, Tab keeps PSReadLine's normal completion.
+Tab opens fzf when a completion has several candidates. Without `fzf`, Tab keeps PSReadLine's normal completion.
 
 If a package is already installed, bootstrap can:
 - skip updates and print a reminder (default): `-InstalledPackageAction Prompt`
@@ -408,7 +408,7 @@ HTTP 429.
     <tr>
       <td>Shell</td>
       <td><code>Tab</code></td>
-      <td>fzf completion via PSFzf</td>
+      <td>fzf completion</td>
     </tr>
     <tr>
       <td>Shell</td>

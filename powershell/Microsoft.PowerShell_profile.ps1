@@ -150,6 +150,22 @@ function __fzf_select_history([string]$Query) {
     $unique | fzf --prompt 'History> ' --query $Query --tac --no-sort
 }
 
+function __fzf_select_completion($Candidates) {
+    $lines = for ($i = 0; $i -lt $Candidates.Count; $i++) { "$i`t$($Candidates[$i].ListItemText)" }
+
+    # fzf reads UTF-8. Windows PowerShell pipes ASCII to native commands and only honors
+    # the global $OutputEncoding.
+    $previousEncoding = $global:OutputEncoding
+    $global:OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    try {
+        $picked = $lines | fzf --prompt 'Complete> ' --delimiter '\t' --with-nth '2..'
+    } finally {
+        $global:OutputEncoding = $previousEncoding
+    }
+
+    if ($picked) { $Candidates[[int]($picked -split "`t")[0]] }
+}
+
 # ---------- PSReadLine ----------
 if (Get-Module -ListAvailable -Name PSReadLine) {
     Import-Module PSReadLine -ErrorAction SilentlyContinue
@@ -170,12 +186,19 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
     Set-PSReadLineKeyHandler -Chord 'Ctrl+Backspace' -Function BackwardDeleteWord
     Set-PSReadLineKeyHandler -Chord 'Ctrl+Delete'    -Function DeleteWord
 
-    if ((Get-Command fzf -ErrorAction SilentlyContinue) -and (Get-Module -ListAvailable -Name PSFzf)) {
+    if (Get-Command fzf -ErrorAction SilentlyContinue) {
         Set-PSReadLineKeyHandler -Key Tab -BriefDescription 'fzf completion' -ScriptBlock {
-            if (-not (Get-Module -Name PSFzf)) {
-                Import-Module PSFzf -Global -ErrorAction Stop
+            $line = $null
+            $cursor = $null
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+            if (-not $line) { return }
+
+            $completion = TabExpansion2 $line $cursor
+            $candidates = @($completion.CompletionMatches)
+            $selected = if ($candidates.Count -gt 1) { __fzf_select_completion $candidates } else { $candidates[0] }
+            if ($selected) {
+                [Microsoft.PowerShell.PSConsoleReadLine]::Replace($completion.ReplacementIndex, $completion.ReplacementLength, $selected.CompletionText)
             }
-            PSFzf\Invoke-FzfTabCompletion
         }
     }
 
