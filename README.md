@@ -388,7 +388,7 @@ HTTP 429.
     <tr>
       <td>herdr</td>
       <td><code>Ctrl+s</code> then <code>=</code></td>
-      <td>Re-tile and evenly divide the current tab's panes into an adaptive grid (landscape vs. portrait; preserves running processes)</td>
+      <td>Re-tile the current tab's panes into an equal adaptive grid; press again on an equal grid to switch to one row of columns (one column of rows on a portrait tab) and back. Preserves running processes</td>
     </tr>
     <tr>
       <td>herdr</td>

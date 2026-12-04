@@ -565,6 +565,28 @@ static GridPlan choose_grid(int n, int w, int h) {
     return plan;
 }
 
+static bool is_landscape(int w, int h) {
+    /* Same aspect test as choose_grid: cells are about twice as tall as wide. */
+    return (double)w >= 2.0 * (double)h;
+}
+
+/* One row of columns on a landscape tab, one column of rows on a portrait tab. */
+static GridPlan strip_plan(int n, bool landscape) {
+    GridPlan plan;
+    memset(&plan, 0, sizeof(plan));
+    plan.mode = landscape ? MODE_ROWS : MODE_COLS;
+    plan.groups = 1;
+    plan.counts[0] = n;
+    return plan;
+}
+
+/* A strip is offered only when every pane keeps the size choose_grid treats as
+   usable and Herdr's 0.1 minimum split ratio still allows equal shares. */
+static bool strip_fits(int n, int w, int h, bool landscape) {
+    if (n > 10) return false;
+    return landscape ? (double)w / n >= 40.0 : (double)h / n >= 10.0;
+}
+
 /* ---------------- Tree Analysis & In-place Ratio Equalizer ---------------- */
 
 static int count_leaves(const JVal *node) {
@@ -635,6 +657,18 @@ static bool tree_matches_plan(const JVal *root, const GridPlan *plan) {
     return true;
 }
 
+static bool plan_matches(const JVal *root, const GridPlan *plan) {
+    if (tree_matches_plan(root, plan)) return true;
+    if (plan->groups < 2) return false;
+    for (int i = 0; i < plan->groups; ++i) {
+        if (plan->counts[i] != plan->groups) return false;
+    }
+    /* A square grid also counts when its rows and columns are transposed. */
+    GridPlan alt = *plan;
+    alt.mode = (plan->mode == MODE_ROWS) ? MODE_COLS : MODE_ROWS;
+    return tree_matches_plan(root, &alt);
+}
+
 static bool set_split_ratio(const char *pane_id, const bool *path, int depth, double ratio) {
     StrBuf p;
     sb_init(&p, 128);
@@ -655,6 +689,24 @@ static bool set_split_ratio(const char *pane_id, const bool *path, int depth, do
     return true;
 }
 
+#define RATIO_TOLERANCE 1e-3
+
+/* Herdr clamps stored split ratios to [0.1, 0.9]. */
+static double split_target(int l, int r) {
+    double t = (double)l / (double)(l + r);
+    return t < 0.1 ? 0.1 : (t > 0.9 ? 0.9 : t);
+}
+
+static bool tree_is_equal(const JVal *node) {
+    const char *t = j_str(node, "type");
+    if (!t || strcmp(t, "split") != 0) return true;
+    const JVal *first = j_get(node, "first");
+    const JVal *second = j_get(node, "second");
+    double target = split_target(count_leaves(first), count_leaves(second));
+    return fabs(target - j_num(node, "ratio", -1.0)) <= RATIO_TOLERANCE &&
+           tree_is_equal(first) && tree_is_equal(second);
+}
+
 static bool equalize_tree_in_place(const JVal *node, const char *pane_id, bool *path, int depth) {
     const char *t = j_str(node, "type");
     if (!t || strcmp(t, "split") != 0) return true;
@@ -669,9 +721,9 @@ static bool equalize_tree_in_place(const JVal *node, const char *pane_id, bool *
     int l = count_leaves(first);
     int r = count_leaves(second);
     if (l <= 0 || r <= 0) return true;
-    double target = (double)l / (double)(l + r);
+    double target = split_target(l, r);
     double cur = j_num(node, "ratio", -1.0);
-    if (fabs(target - cur) > 0.0005) {
+    if (fabs(target - cur) > RATIO_TOLERANCE) {
         if (!set_split_ratio(pane_id, path, depth, target)) return false;
     }
     return true;
@@ -761,7 +813,73 @@ static bool unzoom_pane(const char *pane_id) {
     return true;
 }
 
-int main(int argc, char **argv) {
+/* Rebuild the tab as `plan`, filling panes in array order. panes[0] stays in its
+   tab; the others pass through a staging tab, so their terminals keep running. */
+static int reflow(
+    const PaneInfo *panes,
+    int n,
+    const GridPlan *plan,
+    const char *ws_id,
+    const char *tab_id,
+    const char *focus_id
+) {
+    char tmp_tab[64];
+    if (!move_to_new_tab(panes[1].id, ws_id, tmp_tab, sizeof(tmp_tab))) return 1;
+    for (int i = 2; i < n; ++i) {
+        if (!move_to_tab(panes[i].id, tmp_tab, NULL, "right", -1.0)) return 1;
+    }
+
+    const char *outer_dir = (plan->mode == MODE_ROWS) ? "down" : "right";
+    const char *inner_dir = (plan->mode == MODE_ROWS) ? "right" : "down";
+
+    /* Map group offsets */
+    int group_start[64];
+    int offset = 0;
+    for (int g = 0; g < plan->groups; ++g) {
+        group_start[g] = offset;
+        offset += plan->counts[g];
+    }
+
+    /* 1. Build outer spine using each group's first pane. */
+    int remaining = n;
+    for (int g = 1; g < plan->groups; ++g) {
+        int prev_cnt = plan->counts[g - 1];
+        double ratio = (double)prev_cnt / (double)remaining;
+        if (!move_to_tab(
+                panes[group_start[g]].id,
+                tab_id,
+                panes[group_start[g - 1]].id,
+                outer_dir,
+                ratio
+            )) {
+            return 1;
+        }
+        remaining -= prev_cnt;
+    }
+
+    /* 2. Fill panes inside each group. */
+    for (int g = 0; g < plan->groups; ++g) {
+        int cnt = plan->counts[g];
+        int base = group_start[g];
+        for (int j = 1; j < cnt; ++j) {
+            double ratio = 1.0 / (double)(cnt - j + 1);
+            if (!move_to_tab(
+                    panes[base + j].id,
+                    tab_id,
+                    panes[base + j - 1].id,
+                    inner_dir,
+                    ratio
+                )) {
+                return 1;
+            }
+        }
+    }
+
+    focus_pane(focus_id);
+    return 0;
+}
+
+static int run(int argc, char **argv) {
     const char *arg_pane = NULL;
     bool keep_tree = false;
 
@@ -849,28 +967,32 @@ int main(int argc, char **argv) {
         return ok ? 0 : 1;
     }
 
-    GridPlan plan = choose_grid(n, area_w, area_h);
-    bool matched = tree_matches_plan(tree_root, &plan);
-    if (!matched && plan.groups > 1) {
-        bool uniform = true;
-        for (int i = 0; i < plan.groups; ++i) {
-            if (plan.counts[i] != plan.groups) {
-                uniform = false;
-                break;
-            }
-        }
-        if (uniform) {
-            GridPlan alt = plan;
-            alt.mode = (plan.mode == MODE_ROWS) ? MODE_COLS : MODE_ROWS;
-            matched = tree_matches_plan(tree_root, &alt);
-        }
-    }
-    if (matched) {
+    GridPlan grid = choose_grid(n, area_w, area_h);
+    bool landscape = is_landscape(area_w, area_h);
+    GridPlan strip = strip_plan(n, landscape);
+    /* Pressing again on an already equal grid switches to a single strip along the
+       longer side, and pressing on an equal strip switches back. A zoomed tab only
+       unzooms and equalizes, since its layout was not visible. */
+    bool can_toggle = grid.groups > 1 && strip_fits(n, area_w, area_h, landscape);
+    bool settled = !zoomed && tree_is_equal(tree_root);
+    bool on_grid = plan_matches(tree_root, &grid);
+    bool on_strip = can_toggle && tree_matches_plan(tree_root, &strip);
+
+    if ((on_grid || on_strip) && !(can_toggle && settled)) {
         bool path[64];
         bool ok = equalize_tree_in_place(tree_root, focused_id, path, 0);
         j_free(layout_resp);
         j_free(export_resp);
         return ok ? 0 : 1;
+    }
+
+    const GridPlan *target = &grid;
+    bool col_major = (grid.mode == MODE_COLS && grid.groups >= 2) ||
+                     (grid.mode == MODE_ROWS && grid.groups == 1);
+    if (on_grid) {
+        target = &strip;
+        /* Reading order along the strip, so toggling back rebuilds the same grid. */
+        col_major = !landscape;
     }
 
     PaneInfo panes[64];
@@ -890,8 +1012,6 @@ int main(int argc, char **argv) {
         panes[i].h = (int)j_num(rect, "height", 0);
     }
 
-    bool col_major = (plan.mode == MODE_COLS && plan.groups >= 2) ||
-                     (plan.mode == MODE_ROWS && plan.groups == 1);
     qsort(panes, (size_t)n, sizeof(PaneInfo), col_major ? cmp_col_major : cmp_row_major);
 
     /* Copy IDs before freeing JSON */
@@ -902,59 +1022,21 @@ int main(int argc, char **argv) {
     j_free(layout_resp);
     j_free(export_resp);
 
-    /* Park panes[1..n-1] in a temporary tab; anchor panes[0] stays in tab_copy. */
-    char tmp_tab[64];
-    if (!move_to_new_tab(panes[1].id, ws_copy, tmp_tab, sizeof(tmp_tab))) return 1;
-    for (int i = 2; i < n; ++i) {
-        if (!move_to_tab(panes[i].id, tmp_tab, NULL, "right", -1.0)) return 1;
+    return reflow(panes, n, target, ws_copy, tab_copy, focus_copy);
+}
+
+int main(int argc, char **argv) {
+    /* Herdr runs shell commands detached, so a quick double press starts two copies.
+       Serialize them: the second press must see the first one's finished layout. */
+    HANDLE lock = CreateMutexA(NULL, FALSE, "Local\\herdr-equalize-layout");
+    if (!lock) return 1;
+    DWORD wait = WaitForSingleObject(lock, 5000);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        CloseHandle(lock);
+        return 1;
     }
-
-    const char *outer_dir = (plan.mode == MODE_ROWS) ? "down" : "right";
-    const char *inner_dir = (plan.mode == MODE_ROWS) ? "right" : "down";
-
-    /* Map group offsets */
-    int group_start[64];
-    int offset = 0;
-    for (int g = 0; g < plan.groups; ++g) {
-        group_start[g] = offset;
-        offset += plan.counts[g];
-    }
-
-    /* 1. Build outer spine using each group's first pane. */
-    int remaining = n;
-    for (int g = 1; g < plan.groups; ++g) {
-        int prev_cnt = plan.counts[g - 1];
-        double ratio = (double)prev_cnt / (double)remaining;
-        if (!move_to_tab(
-                panes[group_start[g]].id,
-                tab_copy,
-                panes[group_start[g - 1]].id,
-                outer_dir,
-                ratio
-            )) {
-            return 1;
-        }
-        remaining -= prev_cnt;
-    }
-
-    /* 2. Fill panes inside each group. */
-    for (int g = 0; g < plan.groups; ++g) {
-        int cnt = plan.counts[g];
-        int base = group_start[g];
-        for (int j = 1; j < cnt; ++j) {
-            double ratio = 1.0 / (double)(cnt - j + 1);
-            if (!move_to_tab(
-                    panes[base + j].id,
-                    tab_copy,
-                    panes[base + j - 1].id,
-                    inner_dir,
-                    ratio
-                )) {
-                return 1;
-            }
-        }
-    }
-
-    focus_pane(focus_copy);
-    return 0;
+    int rc = run(argc, argv);
+    ReleaseMutex(lock);
+    CloseHandle(lock);
+    return rc;
 }
