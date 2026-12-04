@@ -36,6 +36,7 @@ The bootstrap script installs `aria2` and enables Scoop multi-connection downloa
 - `~/.config/wezterm` → `wezterm/` (modular config; removes legacy `~/.wezterm.lua` if it pointed at this repo)
 - `%AppData%/herdr/config.toml` → `herdr/config.toml`, and compiles `herdr/equalize-layout.c` to `%AppData%/herdr/equalize-layout.exe` via `gcc` (session/log/sock stay unmanaged). File symlinks need Developer Mode or admin; otherwise bootstrap copies the file.
 - `~/.omp/agent/{config.yml,models.yml,read-cc-switch-codex-key.py}` and `hooks/pre/terra-fast.ts` (sessions, DBs, and herdr-owned plugin files stay unmanaged). Same symlink-or-copy rule.
+- installs the OMP plugin `omp-antigravity-acp-provider@0.3.6` when `omp` is on `PATH`, patches its Windows login detection, and seeds `~/.omp/agent/antigravity-acp-provider/config.json` with `permissions: yolo` when missing (see [OMP Antigravity provider](#omp-antigravity-provider))
 - `~/.claude/settings.json` → `claude/settings.json`
 - `~/.claude/statusline-command.sh` → `claude/statusline-command.sh`
 - seeds `~/.omniroute/.env` from `omniroute/.env.example` only when missing; installs `omniroute` via npm if absent
@@ -118,6 +119,33 @@ User environment variables are stored in the Windows user profile, not
 encrypted by this repository. New OMP processes must inherit them; fully
 restart the terminal if its parent process has an older environment. Other
 authenticated providers use their existing OMP credentials.
+
+## OMP Antigravity provider
+
+Bootstrap installs the npm plugin `omp-antigravity-acp-provider`, pinned to
+`0.3.6`. It serves Antigravity models through the `agy` CLI, which must be on
+`PATH` and signed in (run `agy` once). No `/login` inside OMP is needed.
+
+Restart OMP, then pick a model with `/model` or start with
+`omp --model antigravity-acp-provider/gemini-4-hydrogen`. `/antigravity-acp
+status` shows login and runtime state, `/antigravity-acp refresh` reloads the
+model list, and `/usage` shows the Antigravity quota.
+
+Bootstrap seeds `~/.omp/agent/antigravity-acp-provider/config.json` with
+`"permissions": "yolo"` when missing (not symlinked, because the plugin
+rewrites it atomically). OMP defaults `tools.approvalMode` to `yolo` without
+writing it to `config.yml`, which the plugin's default `follow` mode otherwise
+treats as `default` and prompts on every bridged OMP tool call. Run
+`/antigravity-acp permissions follow` or `default` to re-enable prompts.
+
+On Windows `agy` keeps its login in Credential Manager, which the plugin does not
+check, so bootstrap patches `extension/auth-sync.ts` in the installed plugin.
+`omp plugin upgrade` overwrites that patch; to move to another version, change
+the pin in `scripts/bootstrap.ps1` and confirm the patch still applies.
+
+OMP's built-in `antigravity-cli` provider does not work on Windows: `agy` needs
+`nc` for its tool bridge, and Google answers OMP's default system prompt with
+HTTP 429.
 
 ## Tools
 

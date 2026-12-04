@@ -290,6 +290,73 @@ function Backup-LegacyOmpExtension {
     Write-Warning "Moved legacy OMP extension outside discovery to: $backup"
 }
 
+function Install-OmpAntigravityProvider {
+    param(
+        [Parameter(Mandatory = $true)][string]$Version,
+        [Parameter(Mandatory = $true)][string]$AgentDir
+    )
+
+    $name = 'omp-antigravity-acp-provider'
+    if (-not (Get-Command omp -ErrorAction SilentlyContinue)) {
+        Write-Warning "omp not found. Skipping OMP plugin $name."
+        return
+    }
+
+    $findPlugin = {
+        (omp plugin list --json | Out-String | ConvertFrom-Json).npm | Where-Object { $_.name -eq $name }
+    }
+    $plugin = & $findPlugin
+    if (-not $plugin -or $plugin.version -ne $Version) {
+        Write-Host "Installing OMP plugin $name@$Version..." -ForegroundColor Cyan
+        omp plugin install "npm:$name@$Version"
+        $plugin = & $findPlugin
+        if (-not $plugin -or $plugin.version -ne $Version) {
+            throw "omp plugin install did not leave $name at $Version."
+        }
+    }
+
+    # The adapter only probes the macOS keychain and Linux Secret Service, but agy keeps its
+    # Windows login in Credential Manager, so unpatched every turn fails with "not signed in".
+    # The version pin keeps the patched function identical; a reinstall restores the original.
+    $authSync = Join-Path $plugin.path 'extension\auth-sync.ts'
+    $text = [System.IO.File]::ReadAllText($authSync)
+    if (-not $text.Contains('LOCAL PATCH (pwsh-config)')) {
+        $anchor = '  const present = async (): Promise<boolean | undefined> => {'
+        $at = $text.IndexOf($anchor, [System.StringComparison]::Ordinal)
+        if ($at -lt 0 -or $text.IndexOf($anchor, $at + 1, [System.StringComparison]::Ordinal) -ge 0) {
+            throw "Keychain probe not found in $authSync; the Windows login patch does not fit this version."
+        }
+        $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $patch = (@'
+    if (platform === "win32") {
+      // LOCAL PATCH (pwsh-config): on Windows the agy CLI keeps its login in
+      // Credential Manager as LegacyGeneric:target=gemini:<account>. Existence
+      // check only; the secret is never read. Applied by scripts/bootstrap.ps1.
+      for (const account of KEYCHAIN_ACCOUNTS) {
+        const target = `target=${KEYCHAIN_SERVICE}:${account}`;
+        try {
+          const { stdout } = await execFileAsync("cmdkey", [`/list:LegacyGeneric:${target}`], { timeout: 3000 });
+          if (stdout.includes(target)) return true;
+        } catch { /* cmdkey unavailable: treat as absent */ }
+      }
+      return false;
+    }
+'@ -split '\r?\n') -join $newline
+        [System.IO.File]::WriteAllText($authSync, $text.Insert($at + $anchor.Length, $newline + $patch))
+        Write-Host "Patched Windows login detection into $authSync" -ForegroundColor DarkGray
+    }
+
+    # Seed permissions=yolo when missing: OMP defaults tools.approvalMode to yolo without writing
+    # it to config.yml, which the plugin's default permissions=follow reads as default (ask).
+    # Do not symlink: the plugin rewrites config.json atomically via rename.
+    $configPath = Join-Path $AgentDir 'antigravity-acp-provider\config.json'
+    if (-not (Test-Path -LiteralPath $configPath)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $configPath -Parent) | Out-Null
+        [System.IO.File]::WriteAllText($configPath, "{`n  `"permissions`": `"yolo`"`n}`n")
+        Write-Host "Seeded default yolo permissions in $configPath" -ForegroundColor DarkGray
+    }
+}
+
 function New-ZellijConfigLink {
     param(
         [Parameter(Mandatory = $true)][string]$LinkPath,
@@ -686,6 +753,11 @@ New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'config.yml') -TargetPath (
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'models.yml') -TargetPath (Join-Path $ompAgentSource 'models.yml')
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'read-cc-switch-codex-key.py') -TargetPath (Join-Path $ompAgentSource 'read-cc-switch-codex-key.py')
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'hooks\pre\terra-fast.ts') -TargetPath (Join-Path $ompAgentSource 'hooks\pre\terra-fast.ts')
+try {
+    Install-OmpAntigravityProvider -Version '0.3.6' -AgentDir $ompAgentDir
+} catch {
+    Write-Warning "OMP Antigravity provider setup failed: $_"
+}
 
 # OmniRoute: seed .env only when missing (never overwrite local secrets)
 if (-not (Test-Path -LiteralPath $omnirouteEnvTarget)) {
