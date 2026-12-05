@@ -15,6 +15,10 @@ $Global:ProfileLoadStart = [System.Diagnostics.Stopwatch]::StartNew()
 # ---------- aliases ----------
 Set-Alias vi nvim
 Set-Alias vim nvim
+# nva / e: nvim-agentic (dotfile repo nvim/) next to LazyVim while it is tried out
+$profileItem = Get-Item -LiteralPath $PSCommandPath
+$profileDir = if ($profileItem.LinkType) { Split-Path -Parent @($profileItem.Target)[0] } else { $profileItem.DirectoryName }
+. (Join-Path $profileDir 'nvim-agentic.ps1')
 Set-Alias fe fresh
 Set-Alias py python
 Set-Alias g git

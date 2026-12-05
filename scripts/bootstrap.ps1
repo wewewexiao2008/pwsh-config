@@ -389,9 +389,11 @@ $mainPackages = @(
     'bat',
     'bun',
     'eza',
+    'chezmoi',
     'fd',
     'ffmpeg',
     'fzf',
+    'go',
     'fresh',
     'imagemagick',
     'jq',
@@ -404,6 +406,7 @@ $mainPackages = @(
     'rip',
     'ripgrep',
     'yazi',
+    'tree-sitter',
     'uv',
     'zellij',
     'zoxide',
@@ -458,12 +461,9 @@ if ($alreadyInstalled.Count -gt 0) {
 # Handle lazygit and neovide separately (from extras bucket)
 Ensure-ScoopPackage -Name 'lazygit' -Bucket 'extras' -FallbackManifestUrl 'https://raw.githubusercontent.com/ScoopInstaller/Extras/master/bucket/lazygit.json' -InstalledAction $InstalledPackageAction
 
-# Skip Scoop neovide if already available (e.g. manually installed on another drive) to save C: space
-if (Get-Command neovide -ErrorAction SilentlyContinue) {
-    Write-Host "neovide already available at $((Get-Command neovide).Source). Skipping Scoop install." -ForegroundColor DarkGray
-} else {
-    Ensure-ScoopPackage -Name 'neovide' -Bucket 'extras' -FallbackManifestUrl 'https://raw.githubusercontent.com/ScoopInstaller/Extras/master/bucket/neovide.json' -InstalledAction $InstalledPackageAction
-}
+# Scoop neovide is the GUI for nvim-agentic (needs Neovim 0.12+); a manually installed
+# neovide earlier on PATH (e.g. D:\Program Files\Neovide) keeps serving LazyVim.
+Ensure-ScoopPackage -Name 'neovide' -Bucket 'extras' -FallbackManifestUrl 'https://raw.githubusercontent.com/ScoopInstaller/Extras/master/bucket/neovide.json' -InstalledAction $InstalledPackageAction
 
 # WezTerm nightly (versions bucket). Stable extras/wezterm is stuck on 20240203.
 $weztermStableDir = Join-Path $HOME 'scoop\apps\wezterm'
@@ -677,6 +677,8 @@ $claudeStatuslineSource = Join-Path $RepoRoot 'claude\statusline-command.sh'
 $omnirouteEnvExample = Join-Path $RepoRoot 'omniroute\.env.example'
 $herdrSource = Join-Path $RepoRoot 'herdr\config.toml'
 $herdrEqualizeSource = Join-Path $RepoRoot 'herdr\equalize-layout.c'
+$herdrNeovidePluginManifest = Join-Path $RepoRoot 'herdr\plugins\neovide-links\herdr-plugin.toml'
+$nvimAgenticBridgeSource = Join-Path $RepoRoot 'powershell\nvim-agentic-bridge.c'
 $ompAgentSource = Join-Path $RepoRoot 'omp\agent'
 
 $profileTarget5 = Join-Path $HOME 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'
@@ -708,6 +710,18 @@ New-ProfileLink -LinkPath $profileTarget7 -TargetPath $profileSource
 Remove-LegacyWezTermHomeConfig -LegacyPath $legacyWeztermHome -RepoWezTermDir $weztermSource
 New-DirectoryLink -LinkPath $weztermTarget -TargetPath $weztermSource
 New-DirectoryLink -LinkPath $nvimTarget -TargetPath $nvimSource
+# nvim-agentic lives in the dotfile repo (nvim/); its chezmoi source links
+# %LOCALAPPDATA%\nvim-agentic there. On Windows that link is the only entry chezmoi manages
+# for now. Needs Developer Mode for unprivileged symlinks.
+$dotfileRoot = Join-Path (Split-Path $RepoRoot -Parent) 'dotfile'
+if ((Test-Path -LiteralPath (Join-Path $dotfileRoot '.chezmoiroot')) -and (Get-Command chezmoi -ErrorAction SilentlyContinue)) {
+    chezmoi --source $dotfileRoot apply --no-tty
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "chezmoi apply for $dotfileRoot failed (Developer Mode is needed for symlinks)."
+    }
+} else {
+    Write-Host "Skipping nvim-agentic: clone the dotfile repo to $dotfileRoot, then run: chezmoi --source $dotfileRoot apply" -ForegroundColor DarkGray
+}
 New-DirectoryLink -LinkPath $yaziTarget -TargetPath $yaziSource
 New-ZellijConfigLink -LinkPath $zellijTarget -TargetPath $zellijSource
 New-ConfigFileLink -LinkPath $claudeSettingsTarget -TargetPath $claudeSettingsSource
@@ -728,6 +742,31 @@ if (Test-Path -LiteralPath $gccExe) {
     Write-Host "Compiled $herdrEqualizeExe" -ForegroundColor DarkGray
 } else {
     Write-Warning "gcc not found; skipping $herdrEqualizeExe build."
+}
+$nvimAgenticBinDir = Join-Path $env:LOCALAPPDATA 'nvim-agentic-bin'
+$neovideOpenExe = Join-Path $nvimAgenticBinDir 'neovide-open.exe'
+$neovideVisualExe = Join-Path $nvimAgenticBinDir 'neovide-visual.exe'
+$herdrNeovidePluginDir = Join-Path $env:APPDATA 'herdr\neovide-links'
+if (Test-Path -LiteralPath $gccExe) {
+    New-Item -ItemType Directory -Force -Path $nvimAgenticBinDir | Out-Null
+    & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_OPEN $nvimAgenticBridgeSource -o $neovideOpenExe -lshell32
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile $neovideOpenExe" }
+    & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_VISUAL $nvimAgenticBridgeSource -o $neovideVisualExe -lshell32
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile $neovideVisualExe" }
+    Write-Host "Compiled $neovideOpenExe and $neovideVisualExe" -ForegroundColor DarkGray
+
+    New-Item -ItemType Directory -Force -Path $herdrNeovidePluginDir | Out-Null
+    # Copy (not symlink) the manifest: herdr canonicalizes manifest_path and derives plugin_root from it.
+    Copy-Item -LiteralPath $herdrNeovidePluginManifest -Destination (Join-Path $herdrNeovidePluginDir 'herdr-plugin.toml') -Force
+    Copy-Item -LiteralPath $neovideOpenExe -Destination (Join-Path $herdrNeovidePluginDir 'neovide-open.exe') -Force
+    if (Get-Command herdr -ErrorAction SilentlyContinue) {
+        herdr plugin link $herdrNeovidePluginDir --enabled | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "herdr plugin link failed for $herdrNeovidePluginDir (link manually if herdr server is stopped)."
+        }
+    }
+} else {
+    Write-Warning "gcc not found; skipping $neovideOpenExe / $neovideVisualExe build."
 }
 Backup-LegacyOmpExtension -AgentDir $ompAgentDir
 New-ConfigFileLink -LinkPath (Join-Path $ompAgentDir 'config.yml') -TargetPath (Join-Path $ompAgentSource 'config.yml')

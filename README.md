@@ -41,6 +41,7 @@ The bootstrap script installs `aria2` and enables Scoop multi-connection downloa
 - `~/.claude/statusline-command.sh` → `claude/statusline-command.sh`
 - seeds `~/.omniroute/.env` from `omniroute/.env.example` only when missing; installs `omniroute` via npm if absent
 - `%LocalAppData%/nvim`
+- `%LocalAppData%/nvim-agentic` → `<github>/dotfile/nvim` via `chezmoi --source <github>/dotfile apply`, when the dotfile repo is cloned next to this one (needs Developer Mode for symlinks)
 - `%AppData%/yazi/config`
 - `%AppData%/Zellij/config/config.kdl`
 
@@ -295,7 +296,7 @@ HTTP 429.
     </tr>
     <tr>
       <td>Neovim</td>
-      <td>Editor, used as <code>vi</code> and <code>vim</code>; LazyVim config is linked from this repo and plugins are pre-synced by bootstrap.</td>
+      <td>Editor, used as <code>vi</code> and <code>vim</code>; LazyVim config is linked from this repo and plugins are pre-synced by bootstrap. <code>nva</code> runs the shared nvim-agentic config with the Scoop build (0.12).</td>
       <td><a href="https://github.com/neovim/neovim">GitHub</a></td>
     </tr>
     <tr>
@@ -305,7 +306,7 @@ HTTP 429.
     </tr>
     <tr>
       <td>Neovide</td>
-      <td>GUI frontend for Neovim with font zoom persistence and smooth animations.</td>
+      <td>GUI frontend for Neovim. The Scoop build runs nvim-agentic through <code>e</code>; an earlier manual install on PATH keeps serving LazyVim.</td>
       <td><a href="https://github.com/neovide/neovide">GitHub</a></td>
     </tr>
     <tr>
@@ -338,6 +339,31 @@ HTTP 429.
     </tr>
   </tbody>
 </table>
+
+## Neovim: LazyVim and nvim-agentic
+
+nvim-agentic (LazyVim + an agentic module, shared with macOS) lives in the dotfile repo under `nvim/`; see its `nvim/README.md` for the added keys. It runs next to the LazyVim config of this repo while it is tried out:
+
+| | LazyVim | nvim-agentic |
+|---|---|---|
+| Config | `nvim/` → `%LocalAppData%/nvim` | `dotfile/nvim/` → `%LocalAppData%/nvim-agentic` (chezmoi symlink) |
+| Data | `%LocalAppData%/nvim-data` | `%LocalAppData%/nvim-agentic-data` |
+| Neovim / Neovide | first `nvim` / `neovide` on PATH (Program Files, D:) | Scoop `neovim` (0.12) / Scoop `neovide` |
+| Start | `nvim`, `vi`, `vim` | `nva` (terminal), `e [file[:line]]` (opens in the running Neovide through `\\.\pipe\nvim-agentic-neovide`, or starts one) |
+
+Rolling back nvim-agentic means deleting the `%LocalAppData%/nvim-agentic` link and `%LocalAppData%/nvim-agentic-data`; LazyVim is untouched.
+
+### File links and the external editor in omp
+
+Inside WezTerm and herdr, omp uses the nvim-agentic Neovide for both:
+
+| Action | Result |
+|---|---|
+| `Ctrl`+click a file link or a `path:line` in a herdr pane | Opens the file at that line in the running Neovide (starts one when none is running). Handled by the herdr plugin `pwsh-config.neovide-links`. |
+| `Ctrl`+click a file link in a plain WezTerm pane | Same, handled by `wezterm/events/open-uri.lua`. |
+| `Ctrl+G` (edit the prompt) / `Alt+G` (open a `local://` file) in omp | Opens a separate Neovide window; omp continues when that window is closed (`:wq`). |
+
+`powershell/nvim-agentic-bridge.c` is compiled by bootstrap into `%LocalAppData%/nvim-agentic-bin/neovide-open.exe` (links) and `neovide-visual.exe` (`$VISUAL`). The profile sets `VISUAL`, `PI_LINK_SCHEME=ompfile` (so omp links carry the line number) and `GIT_EDITOR` (commit messages stay in terminal nvim-agentic); none of them is set inside VS Code, and an existing value is kept. omp reads these at startup, so restart running omp sessions after a change.
 
 ## Shortcuts
 
@@ -471,6 +497,8 @@ HTTP 429.
   <tbody>
     <tr><td>Alias</td><td><code>vi</code></td><td><code>nvim</code></td></tr>
     <tr><td>Alias</td><td><code>vim</code></td><td><code>nvim</code></td></tr>
+    <tr><td>Function</td><td><code>nva</code></td><td>terminal Neovim with nvim-agentic</td></tr>
+    <tr><td>Function</td><td><code>e [file[:line]]</code></td><td>open in the running nvim-agentic Neovide (starts one if needed)</td></tr>
     <tr><td>Alias</td><td><code>fe</code></td><td><code>fresh</code></td></tr>
     <tr><td>Alias</td><td><code>py</code></td><td><code>python</code></td></tr>
     <tr><td>Alias</td><td><code>g</code></td><td><code>git</code></td></tr>

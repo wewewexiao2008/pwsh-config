@@ -22,5 +22,6 @@ require('config.appearance').apply_to_config(config)
 require('config.bindings').apply_to_config(config)
 require('events.tab-title').setup()
 require('events.status').setup()
+require('events.open-uri').setup()
 
 return config

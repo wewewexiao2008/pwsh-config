@@ -1,0 +1,41 @@
+id = "pwsh-config.neovide-links"
+name = "Neovide Links"
+version = "0.1.0"
+min_herdr_version = "0.9.4"
+description = "Open clicked file links (ompfile://, file://, vscode://file, path:line) in nvim-agentic Neovide"
+platforms = ["windows"]
+
+[[actions]]
+id = "open-link"
+title = "Open clicked file in Neovide"
+command = ["./neovide-open.exe"]
+platforms = ["windows"]
+
+[[link_handlers]]
+id = "ompfile-url"
+title = "Open ompfile:// link in Neovide"
+pattern = "(?i)^ompfile://"
+action = "open-link"
+platforms = ["windows"]
+
+[[link_handlers]]
+id = "file-url"
+title = "Open file:// link in Neovide"
+pattern = "(?i)^file://"
+action = "open-link"
+platforms = ["windows"]
+
+[[link_handlers]]
+id = "vscode-file-url"
+title = "Open vscode://file link in Neovide"
+pattern = "(?i)^vscode(?:-insiders)?://file/"
+action = "open-link"
+platforms = ["windows"]
+
+# Plain-text file paths (requires a directory separator + extension, optional :line[:col])
+[[link_handlers]]
+id = "file-path"
+title = "Open file path in Neovide"
+pattern = '^(?:~|[A-Za-z]:)?[\w.@/()\[\]\\+-]+[\\/][\w.@()\[\]\\+-]+\.[A-Za-z]\w*(?::\d+){0,2}$'
+action = "open-link"
+platforms = ["windows"]

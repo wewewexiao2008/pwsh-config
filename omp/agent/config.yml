@@ -24,6 +24,7 @@ statusLine:
 tui:
   textSizing: false
   tight: false
+  hyperlinks: always
 display:
   shimmer: kitt
   showTokenUsage: true
