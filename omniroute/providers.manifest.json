@@ -38,20 +38,12 @@
       "baseUrl": "https://api-s.zwenooo.link/v1",
       "notes": "Also used by Codex; key from machine-local auth, not this repo.",
       "apiKeySource": "machine-local"
-    },
-    {
-      "id": "cursor",
-      "label": "Cursor (local proxy)",
-      "kind": "openai-compatible",
-      "baseUrl": "http://127.0.0.1:8787/v1",
-      "notes": "Bridges Cursor's hosted models (Grok 4.6, Composer 2.5, Claude, GPT-5.x, Gemini, Kimi, GLM) via scripts/cursor-proxy.ts. Requires CURSOR_API_KEY on the host running the proxy; client apiKey is ignored by the proxy. Model string encodes params with colons, e.g. grok-4.6:xhigh:fast.",
-      "apiKeySource": "machine-local (CURSOR_API_KEY, used by proxy process only)"
     }
   ],
   "claudeModelRouting": {
-    "ANTHROPIC_MODEL": "deepseek/deepseek-v4-pro",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "openai/grok-4.6:xhigh:fast",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4-pro",
+    "ANTHROPIC_MODEL": "glm/glm-5.2",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm/glm-5.2",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek/deepseek-v4-flash",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek/deepseek-v4-flash"
   }
 }
