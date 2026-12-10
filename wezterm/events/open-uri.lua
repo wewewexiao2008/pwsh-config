@@ -40,6 +40,9 @@ function M.setup()
       return nil
     end
 
+    -- Route file-like URIs through neovide-open.exe, which sends code/docs/text
+    -- to Neovide and non-code files (Office, PDF, images, media, folders) to the
+    -- Windows default app (and reveals executables/build artifacts in Explorer).
     local lower = uri:lower()
     if not (
       lower:match '^ompfile://'

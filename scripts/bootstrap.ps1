@@ -749,7 +749,7 @@ $neovideVisualExe = Join-Path $nvimAgenticBinDir 'neovide-visual.exe'
 $herdrNeovidePluginDir = Join-Path $env:APPDATA 'herdr\neovide-links'
 if (Test-Path -LiteralPath $gccExe) {
     New-Item -ItemType Directory -Force -Path $nvimAgenticBinDir | Out-Null
-    & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_OPEN $nvimAgenticBridgeSource -o $neovideOpenExe -lshell32
+    & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_OPEN $nvimAgenticBridgeSource -o $neovideOpenExe -lshell32 -lole32
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile $neovideOpenExe" }
     & $gccExe -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_VISUAL $nvimAgenticBridgeSource -o $neovideVisualExe -lshell32
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile $neovideVisualExe" }

@@ -359,8 +359,9 @@ Inside WezTerm and herdr, omp uses the nvim-agentic Neovide for both:
 
 | Action | Result |
 |---|---|
-| `Ctrl`+click a file link or a `path:line` in a herdr pane | Opens the file at that line in the running Neovide (starts one when none is running). Handled by the herdr plugin `pwsh-config.neovide-links`. |
-| `Ctrl`+click a file link in a plain WezTerm pane | Same, handled by `wezterm/events/open-uri.lua`. |
+| `Ctrl`+click a file link or a `path:line` in a herdr pane | Opens code, Markdown, configs and plain text at that line in the running Neovide (starts one when none is running); opens Office, PDF, images, media and folders in the Windows default app (and reveals executables/build binaries in Explorer). Handled by the herdr plugin `pwsh-config.neovide-links`. |
+| `Ctrl`+click a file link in a plain WezTerm pane | Same routing via `wezterm/events/open-uri.lua` → `neovide-open.exe`. |
+| HTML / CSV links | HTML (`.html`, `.htm`, `.xhtml`) opens in the Windows default app (normally the browser); an explicit line opens the source in Neovide. CSV always opens in Neovide, with or without a line number. |
 | `Ctrl+G` (edit the prompt) / `Alt+G` (open a `local://` file) in omp | Opens a separate Neovide window; omp continues when that window is closed (`:wq`). |
 
 `powershell/nvim-agentic-bridge.c` is compiled by bootstrap into `%LocalAppData%/nvim-agentic-bin/neovide-open.exe` (links) and `neovide-visual.exe` (`$VISUAL`). The profile sets `VISUAL`, `PI_LINK_SCHEME=ompfile` (so omp links carry the line number) and `GIT_EDITOR` (commit messages stay in terminal nvim-agentic); none of them is set inside VS Code, and an existing value is kept. omp reads these at startup, so restart running omp sessions after a change.

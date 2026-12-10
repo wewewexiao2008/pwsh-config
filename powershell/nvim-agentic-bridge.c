@@ -2,12 +2,13 @@
  * nvim-agentic-bridge.c
  *
  * Single native Win32 bridge compiled into two zero-console-flash executables:
- *   -DMODE_OPEN   -> neovide-open.exe   (non-blocking: reuse running nvim-agentic Neovide pipe,
- *                                        or launch Scoop Neovide listening on the pipe)
+ *   -DMODE_OPEN   -> neovide-open.exe   (non-blocking: opens code/docs/text in running nvim-agentic
+ *                                        Neovide, Office/PDF/images/media/dirs in OS default app,
+ *                                        and executables/build artifacts via Explorer /select)
  *   -DMODE_VISUAL -> neovide-visual.exe (blocking: $VISUAL / $EDITOR popup Neovide window)
  *
  * Build (MinGW gcc, matching scripts/bootstrap.ps1):
- *   gcc -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_OPEN   nvim-agentic-bridge.c -o neovide-open.exe   -lshell32
+ *   gcc -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_OPEN   nvim-agentic-bridge.c -o neovide-open.exe   -lshell32 -lole32
  *   gcc -std=c11 -Wall -Wextra -Werror -O2 -s -static -municode -mwindows -DMODE_VISUAL nvim-agentic-bridge.c -o neovide-visual.exe -lshell32
  */
 
@@ -21,6 +22,9 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#ifdef MODE_OPEN
+#include <objbase.h>
+#endif
 
 #include <ctype.h>
 #include <stdbool.h>
@@ -1017,6 +1021,338 @@ static bool launch_neovide_cold(const wchar_t *neovide_bin, const wchar_t *nvim_
     return true;
 }
 
+/* ---------------- File-type routing (Neovide vs OS default) ---------------- */
+
+typedef enum {
+    OPEN_NEOVIDE = 0,
+    OPEN_DEFAULT = 1,
+    OPEN_REVEAL = 2
+} OpenAction;
+
+static const char *open_action_name(OpenAction a) {
+    switch (a) {
+        case OPEN_NEOVIDE: return "neovide";
+        case OPEN_DEFAULT: return "default";
+        case OPEN_REVEAL:  return "reveal";
+    }
+    return "default";
+}
+
+static bool ascii_in_list(const char *val, const char *const *list) {
+    if (!val || !val[0]) return false;
+    for (size_t i = 0; list[i]; ++i) {
+        if (_stricmp(val, list[i]) == 0) return true;
+    }
+    return false;
+}
+
+/* Executables & build artifacts: never execute on click, never dump binary into Neovide. */
+static const char *const kRevealExts[] = {
+    "exe", "msi", "msix", "appx", "com", "scr", "pif", "cpl", "msc",
+    "dll", "sys", "drv", "ocx", "so", "dylib",
+    "a", "lib", "o", "obj", "pdb", "ilk", "exp",
+    "pyc", "pyo", "pyd", "class", "jar", "war", "ear", "wasm",
+    NULL
+};
+
+/* Non-text / Office / PDF / media / archives / binary data: always open in OS default app. */
+static const char *const kDefaultExts[] = {
+    /* PDF, eBooks, academic papers, mindmaps, diagrams, notebooks */
+    "pdf", "epub", "mobi", "azw", "azw3", "djvu", "caj", "kdh", "nh", "chm",
+    "xmind", "mmap", "emmx", "drawio", "excalidraw", "ipynb",
+    /* Office, WPS, OpenDocument, Apple iWork */
+    "doc", "docx", "docm", "dot", "dotx", "rtf", "odt", "wps", "wpt",
+    "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "ods", "et", "ett",
+    "ppt", "pptx", "pptm", "pot", "potx", "pps", "ppsx", "odp", "dps", "dpt",
+    "one", "vsd", "vsdx", "pages", "numbers",
+    /* Images, design & CAD (SVG handled separately so :line jumps into Neovide) */
+    "png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "webp", "ico", "icns",
+    "tif", "tiff", "avif", "heic", "heif", "jxl", "tga", "dds", "exr", "hdr",
+    "raw", "cr2", "cr3", "nef", "arw", "dng",
+    "psd", "psb", "ai", "eps", "indd", "fig", "sketch", "xd", "dwg", "dxf", "cdr",
+    /* Audio & video (deliberately excludes .ts = TypeScript) */
+    "mp3", "wav", "flac", "aac", "ogg", "oga", "m4a", "wma", "opus", "aiff", "mid", "midi",
+    "mp4", "m4v", "mkv", "avi", "mov", "wmv", "flv", "webm", "mpeg", "mpg", "3gp", "rmvb",
+    /* Archives, disk images, packages */
+    "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst",
+    "cab", "iso", "img", "dmg", "vhd", "vhdx", "whl",
+    /* Fonts, shortcuts, mail, calendar, saved web archives */
+    "ttf", "otf", "ttc", "woff", "woff2", "eot",
+    "lnk", "url", "msg", "eml", "ics", "vcf", "mht", "mhtml",
+    /* Databases, ML weights & scientific binary data */
+    "db", "sqlite", "sqlite3", "mdb", "accdb",
+    "parquet", "feather", "arrow", "h5", "hdf5",
+    "npy", "npz", "pt", "pth", "ckpt", "safetensors", "onnx", "pkl", "pickle",
+    "mat", "rdata", "rds", "sav", "dta", "bin", "dat",
+    NULL
+};
+
+/* Preview rendered documents by default; an explicit line targets their source. */
+static const char *const kPreviewUnlessLineExts[] = {
+    "svg", "html", "htm", "xhtml",
+    NULL
+};
+
+/* Code, Markdown, configs, scripts & plain-text docs: always open in Neovide. */
+static const char *const kNeovideExts[] = {
+    /* Markdown, docs, plain text, diffs, logs */
+    "md", "markdown", "mdown", "mkd", "mdx",
+    "txt", "text", "csv", "rst", "adoc", "asciidoc", "org",
+    "tex", "ltx", "bib", "sty", "cls", "typ", "qmd", "rmd",
+    "log", "diff", "patch", "man", "nfo",
+    /* C / C++ / ObjC / CUDA / Assembly */
+    "c", "h", "cc", "cp", "cpp", "cxx", "hh", "hp", "hpp", "hxx", "inl", "ipp", "tpp",
+    "m", "mm", "cu", "cuh", "s", "asm",
+    /* Systems & modern compiled */
+    "rs", "go", "mod", "sum", "work", "zig", "zon", "nim", "nims", "odin", "v", "d",
+    /* Scripting & dynamic */
+    "py", "pyi", "pyw", "pyx", "pxd",
+    "rb", "rbw", "rake", "gemspec",
+    "pl", "pm", "t", "php", "phtml",
+    "lua", "luau",
+    /* JS / TS / Web / Shaders */
+    "js", "jsx", "mjs", "cjs", "jse",
+    "ts", "tsx", "mts", "cts",
+    "vue", "svelte", "astro",
+    "hta",
+    "css", "scss", "sass", "less", "styl", "pcss",
+    "graphql", "gql", "prisma",
+    "wgsl", "glsl", "hlsl", "vert", "frag", "comp",
+    /* JVM / .NET / Apple / Mobile */
+    "java", "kt", "kts", "scala", "sc", "sbt", "groovy", "gradle",
+    "clj", "cljs", "cljc", "edn",
+    "cs", "csx", "fs", "fsx", "fsi", "vb",
+    "swift", "dart",
+    /* Functional / Scientific / HDL / Smart contracts */
+    "hs", "lhs", "ml", "mli", "ex", "exs", "erl", "hrl", "elm", "gleam",
+    "r", "jl", "f", "for", "f90", "f95", "f03",
+    "vhd", "vhdl", "sv", "svh",
+    "sol", "move", "cairo", "mojo",
+    /* Shell, Windows scripts (never execute on click!), editor, Lisp */
+    "ps1", "psm1", "psd1", "ps1xml",
+    "sh", "bash", "zsh", "fish", "nu",
+    "bat", "cmd", "vbs", "vbe", "wsf", "wsh",
+    "awk", "sed", "vim", "el", "lisp", "lsp", "scm", "rkt", "ahk", "applescript",
+    /* SQL, IDL & schemas */
+    "sql", "psql", "proto", "thrift", "fbs", "capnp", "avsc", "wit", "idl",
+    /* Config, structured data, templates, build files & text keys */
+    "json", "jsonc", "json5", "jsonl", "ndjson",
+    "yaml", "yml", "toml", "ini", "cfg", "conf", "config", "properties", "prop",
+    "env", "kdl", "hcl", "tf", "tfvars", "nix", "cue", "dhall", "ron",
+    "xml", "xsd", "xsl", "xslt", "plist", "manifest",
+    "csproj", "vbproj", "fsproj", "vcxproj", "props", "targets", "sln",
+    "cmake", "mk", "mak", "dockerfile", "bzl", "star",
+    "tmpl", "gotmpl", "j2", "jinja", "jinja2", "hbs", "ejs", "pug", "haml", "erb", "liquid",
+    "lock", "tsv", "reg", "inf", "pem", "crt", "csr", "pub", "key",
+    "gitignore", "gitattributes", "gitmodules", "dockerignore", "npmignore",
+    "prettierignore", "eslintignore", "editorconfig", "mailmap", "browserslistrc",
+    NULL
+};
+
+static const char *const kNeovideBasenames[] = {
+    "makefile", "gnumakefile", "dockerfile", "containerfile",
+    "justfile", "taskfile", "vagrantfile", "rakefile", "gemfile",
+    "podfile", "brewfile", "procfile", "jenkinsfile", "tiltfile", "earthfile",
+    "meson.build", "cmakelists.txt",
+    "license", "licence", "copying", "readme", "changelog", "changes",
+    "history", "authors", "contributors", "notice", "todo", "owners", "codeowners",
+    "hosts", "config", "credentials", "kubeconfig", "commit_editmsg",
+    NULL
+};
+
+static bool sniff_file_is_text(const wchar_t *file_path, bool *out_too_large) {
+    if (out_too_large) *out_too_large = false;
+    HANDLE h = CreateFileW(file_path, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER fsize;
+    if (GetFileSizeEx(h, &fsize)) {
+        if (fsize.QuadPart > 8LL * 1024 * 1024) {
+            if (out_too_large) *out_too_large = true;
+            CloseHandle(h);
+            return false;
+        }
+        if (fsize.QuadPart == 0) {
+            CloseHandle(h);
+            return true;
+        }
+    }
+
+    unsigned char buf[4096];
+    DWORD nread = 0;
+    BOOL ok = ReadFile(h, buf, (DWORD)sizeof(buf), &nread, NULL);
+    CloseHandle(h);
+    if (!ok) return false;
+    if (nread == 0) return true;
+
+    /* UTF-16 LE/BE BOM: inspect 16-bit code units instead of rejecting embedded 0x00 bytes. */
+    if (nread >= 2 && ((buf[0] == 0xFF && buf[1] == 0xFE) || (buf[0] == 0xFE && buf[1] == 0xFF))) {
+        bool le = (buf[0] == 0xFF);
+        if (le && nread >= 4 && buf[2] == 0x00 && buf[3] == 0x00) {
+            return false; /* UTF-32 LE or binary starting with FF FE 00 00 */
+        }
+        size_t units = 0, ctrl = 0;
+        for (DWORD i = 2; i + 1 < nread; i += 2) {
+            uint16_t u = le ? (uint16_t)(buf[i] | ((uint16_t)buf[i + 1] << 8))
+                            : (uint16_t)(((uint16_t)buf[i] << 8) | buf[i + 1]);
+            if (u == 0) return false;
+            ++units;
+            if (u < 0x09 || (u >= 0x0E && u <= 0x1F && u != 0x1B)) ++ctrl;
+        }
+        return units == 0 || (ctrl * 50 <= units);
+    }
+
+    size_t start = (nread >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF) ? 3 : 0;
+    size_t ctrl = 0;
+    for (DWORD i = (DWORD)start; i < nread; ++i) {
+        unsigned char b = buf[i];
+        if (b == 0x00) return false;
+        if (b < 0x09 || (b >= 0x0E && b <= 0x1F && b != 0x1B)) ++ctrl;
+    }
+    size_t checked = (size_t)nread - start;
+    return checked == 0 || (ctrl * 50 <= checked);
+}
+
+static OpenAction classify_open_action(const wchar_t *file_path, int line, const char **out_reason) {
+    DWORD attr = GetFileAttributesW(file_path);
+    bool exists = (attr != INVALID_FILE_ATTRIBUTES);
+    if (exists && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (out_reason) *out_reason = "directory";
+        return OPEN_DEFAULT;
+    }
+
+    char *p_u8 = wide_to_utf8(file_path);
+    if (!p_u8) {
+        if (out_reason) *out_reason = "fallback";
+        return OPEN_DEFAULT;
+    }
+
+    size_t plen = strlen(p_u8);
+    if (plen > 0 && (p_u8[plen - 1] == '\\' || p_u8[plen - 1] == '/')) {
+        free(p_u8);
+        if (out_reason) *out_reason = "directory";
+        return OPEN_DEFAULT;
+    }
+
+    const char *sep1 = strrchr(p_u8, '\\');
+    const char *sep2 = strrchr(p_u8, '/');
+    const char *sep = (sep1 && sep2) ? (sep1 > sep2 ? sep1 : sep2) : (sep1 ? sep1 : sep2);
+    const char *base = sep ? sep + 1 : p_u8;
+
+    const char *last_dot = strrchr(base, '.');
+    const char *ext = (last_dot && last_dot > base && last_dot[1] != '\0') ? (last_dot + 1) : NULL;
+    bool is_single_dotfile = (base[0] == '.' && base[1] != '\0' && strchr(base + 1, '.') == NULL);
+
+    OpenAction action = OPEN_DEFAULT;
+    const char *reason = "unknown-ext";
+
+    if (ext && ascii_in_list(ext, kRevealExts)) {
+        action = OPEN_REVEAL;
+        reason = "executable-or-binary";
+    } else if (ext && ascii_in_list(ext, kDefaultExts)) {
+        action = OPEN_DEFAULT;
+        reason = "default-ext";
+    } else if (ext && ascii_in_list(ext, kPreviewUnlessLineExts)) {
+        if (line > 0) {
+            action = OPEN_NEOVIDE;
+            reason = "preview-ext-with-line";
+        } else {
+            action = OPEN_DEFAULT;
+            reason = "preview-ext";
+        }
+    } else if (ext && ascii_in_list(ext, kNeovideExts)) {
+        action = OPEN_NEOVIDE;
+        reason = "code-or-doc-ext";
+    } else if (ascii_in_list(base, kNeovideBasenames) ||
+               ascii_istarts_with(base, ".env.") ||
+               ascii_istarts_with(base, "dockerfile.") ||
+               ascii_istarts_with(base, "makefile.")) {
+        action = OPEN_NEOVIDE;
+        reason = "known-dev-filename";
+    } else if (is_single_dotfile && _stricmp(base, ".ds_store") != 0) {
+        if (!exists || sniff_file_is_text(file_path, NULL)) {
+            action = OPEN_NEOVIDE;
+            reason = "dotfile";
+        } else {
+            action = OPEN_DEFAULT;
+            reason = "binary-dotfile";
+        }
+    } else if (exists) {
+        bool too_large = false;
+        if (sniff_file_is_text(file_path, &too_large)) {
+            action = OPEN_NEOVIDE;
+            reason = "sniff-text";
+        } else {
+            action = OPEN_DEFAULT;
+            reason = too_large ? "large-unknown" : "sniff-binary";
+        }
+    } else if (line > 0) {
+        action = OPEN_NEOVIDE;
+        reason = "line-hint";
+    }
+
+    free(p_u8);
+    if (out_reason) *out_reason = reason;
+    return action;
+}
+
+static bool reveal_in_explorer(const wchar_t *file_path) {
+    wchar_t win_dir[MAX_PATH];
+    UINT n = GetWindowsDirectoryW(win_dir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH - 16) return false;
+
+    WBuf exe;
+    wb_init(&exe, n + 16);
+    wb_append(&exe, win_dir);
+    if (exe.len > 0 && exe.data[exe.len - 1] != L'\\') wb_push(&exe, L'\\');
+    wb_append(&exe, L"explorer.exe");
+
+    WBuf cmd;
+    wb_init(&cmd, exe.len + wcslen(file_path) + 32);
+    wb_append_quoted_arg(&cmd, exe.data);
+    wb_append(&cmd, L" /select,\"");
+    wb_append(&cmd, file_path);
+    wb_push(&cmd, L'"');
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+
+    BOOL ok = CreateProcessW(exe.data, cmd.data, NULL, NULL, FALSE,
+                             CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi);
+    wb_free(&exe);
+    wb_free(&cmd);
+    if (!ok) {
+        log_err("neovide-open: failed to launch explorer.exe /select");
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+static bool open_with_system_default(const wchar_t *file_path) {
+    DWORD attr = GetFileAttributesW(file_path);
+    bool is_dir = (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    wchar_t *workdir = is_dir ? NULL : choose_workdir(NULL, file_path);
+
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    INT_PTR rc = (INT_PTR)ShellExecuteW(NULL, L"open", file_path, NULL, workdir, SW_SHOWNORMAL);
+    if (SUCCEEDED(hr)) CoUninitialize();
+    free(workdir);
+
+    if (rc > 32) return true;
+    if (rc == SE_ERR_NOASSOC || rc == SE_ERR_ASSOCINCOMPLETE) {
+        return reveal_in_explorer(file_path);
+    }
+    log_err("neovide-open: ShellExecuteW failed");
+    return false;
+}
+
 static int run_open(int argc, wchar_t **argv) {
     bool dry_run = false;
     const wchar_t *arg_cwd = NULL;
@@ -1075,14 +1411,18 @@ static int run_open(int argc, wchar_t **argv) {
         return 1;
     }
 
+    const char *reason = NULL;
+    OpenAction action = classify_open_action(file_path, line, &reason);
+
     if (dry_run) {
         char *p_u8 = wide_to_utf8(file_path);
         SBuf out;
         sb_init(&out, 256);
         sb_append(&out, "path=");
         sb_append(&out, p_u8 ? p_u8 : "");
-        char tail[64];
-        snprintf(tail, sizeof(tail), "\nline=%d\ncol=%d\n", line, col);
+        char tail[128];
+        snprintf(tail, sizeof(tail), "\nline=%d\ncol=%d\naction=%s\nreason=%s\n",
+                 line, col, open_action_name(action), reason ? reason : "");
         sb_append(&out, tail);
         write_std_utf8(STD_OUTPUT_HANDLE, out.data);
         sb_free(&out);
@@ -1097,6 +1437,19 @@ static int run_open(int argc, wchar_t **argv) {
         free(file_path);
         free(cwd_u8);
         return 1;
+    }
+
+    if (action == OPEN_DEFAULT) {
+        bool ok = open_with_system_default(file_path);
+        free(file_path);
+        free(cwd_u8);
+        return ok ? 0 : 1;
+    }
+    if (action == OPEN_REVEAL) {
+        bool ok = reveal_in_explorer(file_path);
+        free(file_path);
+        free(cwd_u8);
+        return ok ? 0 : 1;
     }
 
     wchar_t *nvim_bin = NULL;
